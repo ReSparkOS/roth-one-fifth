@@ -1,4 +1,7 @@
 import Mathlib.Analysis.SpecialFunctions.Log.Basic
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Combinatorics.Additive.Corner.Roth
+import Mathlib.Data.ZMod.Basic
 import Mathlib.LinearAlgebra.Pi
 import Mathlib.Algebra.Group.Pointwise.Finset.Basic
 import Mathlib.Data.Fintype.BigOperators
@@ -19,6 +22,8 @@ This file checks finite lemmas used in the conditional bridge. It does not
 declare Conjecture H as an axiom or assert the headline theorem. The paper
 dependencies and unformalized portions are documented in `lean/README.md`.
 -/
+
+set_option linter.unnecessarySeqFocus false
 
 open scoped BigOperators Pointwise
 
@@ -305,4 +310,176 @@ def collisionEquiv (A X : Set G) (z : G) :
 
 end Witness
 
+section Counting
+variable {G : Type*} [AddCommGroup G] [DecidableEq G] {r : ℕ}
+
+/-- A batch consists of its origin and its independent noise coordinates. -/
+def batchOutput (D Y : Finset G) (b : ↥D × (Fin r → ↥Y)) : Fin r → G :=
+  fun i => (b.1 : G) + (b.2 i : G)
+
+/-- Given the transcript, each feasible origin specifies exactly one noise tuple. -/
+def batchFiberEquiv (D Y : Finset G) (z : Fin r → G) :
+    {b : ↥D × (Fin r → ↥Y) // batchOutput D Y b = z} ≃ ↥(posteriorCell D Y z) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rintro ⟨⟨s, e⟩, he⟩
+    refine ⟨(s : G), Finset.mem_filter.mpr ⟨s.2, ?_⟩⟩
+    intro i
+    have hi : (s : G) + (e i : G) = z i := congrFun he i
+    have hzi : z i - (s : G) = (e i : G) := by rw [← hi]; abel
+    rw [hzi]
+    exact (e i).2
+  · intro s
+    have hs := (Finset.mem_filter.mp s.2)
+    refine ⟨(⟨s, hs.1⟩, fun i => ⟨z i - (s : G), hs.2 i⟩), ?_⟩
+    funext i
+    change (s : G) + (z i - (s : G)) = z i
+    abel
+  · rintro ⟨⟨s, e⟩, he⟩
+    apply Subtype.ext
+    apply Prod.ext
+    · apply Subtype.ext
+      rfl
+    · funext i
+      apply Subtype.ext
+      change z i - (s : G) = (e i : G)
+      have hi : (s : G) + (e i : G) = z i := congrFun he i
+      rw [←hi]
+      abel
+  · intro s
+    apply Subtype.ext
+    rfl
+
+/-- Numerator of the transcript probability under uniform independent draws. -/
+theorem batch_fiber_count (D Y : Finset G) (z : Fin r → G) :
+    Nat.card {b : ↥D × (Fin r → ↥Y) // batchOutput D Y b = z} =
+      (posteriorCell D Y z).card := by
+  rw [Nat.card_congr (batchFiberEquiv D Y z), Nat.card_eq_fintype_card]
+  simp
+
+end Counting
+
+section LocalizationGeometry
+variable {G : Type*} [AddCommGroup G]
+
+/-- An isolated translate contributes exactly its own representations to the union. -/
+theorem isolated_copy_representation {ι : Type*} (P Y H : Set G) (t : ι → G)
+    (i : ι) (x y : G) (hy : y ∈ Y)
+    (hcontain : ∀ p ∈ P, ∀ y ∈ Y, p + y ∈ H)
+    (hiso : ∀ j, j ≠ i → x - t j ∉ H) :
+    (∃ j, x - y - t j ∈ P) ↔ x - y - t i ∈ P := by
+  constructor
+  · rintro ⟨j,hj⟩
+    by_cases he : j = i
+    · simpa only [he] using hj
+    · have h := hcontain _ hj _ hy
+      have h' : x - y - t j + y = x - t j := by abel
+      exact False.elim (hiso j he (h' ▸ h))
+  · exact fun h => ⟨i,h⟩
+
+/-- The localized sampler sum sits in both padded overlap sets. -/
+theorem padded_overlap_membership (C E Pad : Set G)
+    (hpad : ∀ c ∈ C, ∀ e ∈ E, c + e ∈ Pad)
+    (x e a : G) (hx : x ∈ C) (hxa : x + a ∈ C) (he : e ∈ E) :
+    x + e ∈ Pad ∧ x + e + a ∈ Pad := by
+  refine ⟨hpad x hx e he, ?_⟩
+  have h := hpad (x + a) hxa e he
+  have h' : x + a + e = x + e + a := by abel
+  exact h' ▸ h
+
+end LocalizationGeometry
+
+/-- The interval embedding cannot introduce a progression by wraparound. -/
+theorem no_wrap_progression (x y z N : ℤ)
+    (hN : 0 < N) (hlo : -N < x + z - 2*y) (hhi : x + z - 2*y < N)
+    (hdiv : N ∣ x + z - 2*y) : x + z = 2*y := by
+  obtain ⟨k, hk⟩ := hdiv
+  by_cases hk0 : k = 0
+  · simp only [hk0, mul_zero] at hk
+    omega
+  · have hcases : k ≤ -1 ∨ 1 ≤ k := by omega
+    rcases hcases with hneg | hpos
+    · have hm := mul_le_mul_of_nonneg_left hneg hN.le
+      nlinarith only [hm, hk, hlo]
+    · have hm := mul_le_mul_of_nonneg_left hpos hN.le
+      nlinarith only [hm, hk, hhi]
+
+/-- Rank accounting, with the round constants already chosen. -/
+theorem iteration_rank (d : ℕ → ℝ) (cost : ℝ)
+    (hstep : ∀ j, d (j+1) ≤ d j + cost) (j : ℕ) :
+    d j ≤ d 0 + (j : ℝ)*cost := by
+  induction j with
+  | zero => simp
+  | succ j ih =>
+    rw [Nat.cast_succ]
+    have h := hstep j
+    linarith
+
+/-- Telescoping the cost of shrinking the radius. -/
+theorem iteration_log_radius (loss gain : ℕ → ℝ) (cost : ℝ)
+    (hstep : ∀ j, loss (j+1) ≤ loss j + cost*gain j) (j : ℕ) :
+    loss j ≤ loss 0 + cost * ∑ i ∈ Finset.range j, gain i := by
+  induction j with
+  | zero => simp
+  | succ j ih =>
+    rw [Finset.sum_range_succ, mul_add]
+    linarith [hstep j]
+
+/-- Analytic inversion of the terminal fifth-power inequality. -/
+theorem fifth_power_inversion (a L : ℝ) (ha : 0 ≤ a) (hL : 0 ≤ L)
+    (h : a ≤ L^5) : a ^ (1/5 : ℝ) ≤ L := by
+  have h' : a ≤ L ^ (5 : ℝ) := by
+    rw [show (5 : ℝ) = ((5 : ℕ) : ℝ) by norm_num, Real.rpow_natCast]
+    exact h
+  calc
+    _ ≤ (L ^ (5 : ℝ)) ^ (1/5 : ℝ) := Real.rpow_le_rpow ha h' (by norm_num)
+    _ = L := by rw [← Real.rpow_mul hL]; norm_num [Real.rpow_one]
+
+section ExactStatements
+variable {G : Type*} [AddCommGroup G] [Fintype G] [DecidableEq G]
+
+/-- Normalized counting density, extended by zero for an empty set. -/
+noncomputable def density (P : Finset G) (x : G) : ℝ :=
+  if x ∈ P then (Fintype.card G : ℝ) / P.card else 0
+
+noncomputable def smooth (P Y : Finset G) (x : G) : ℝ :=
+  (∑ y ∈ Y, density P (x-y)) / (Y.card : ℝ)
+
+/-- Posterior-difference averaging, defined without selecting a representative
+or dividing by a nonzero posterior mass. Empty cells contribute zero. -/
+noncomputable def posteriorAverage (D Y : Finset G) (r : ℕ)
+    (v : G → ℝ) (x : G) : ℝ :=
+  ∑ z : Fin r → G,
+    posteriorMass D Y z *
+    ((∑ s ∈ posteriorCell D Y z, ∑ s' ∈ posteriorCell D Y z,
+      v (x-(s'-s))) / ((posteriorCell D Y z).card : ℝ)^2)
+
+noncomputable def rootLoss (D P Y : Finset G) (r : ℕ) : ℝ :=
+  1 - (∑ x : G, Real.sqrt (smooth P Y x) *
+    posteriorAverage D Y r (fun y => Real.sqrt (smooth P Y y)) x) / Fintype.card G
+
+end ExactStatements
+
+/-- Exact open hypothesis. This is a definition of a proposition, not an axiom. -/
+def UniformSetH : Prop :=
+  ∃ C : ℝ, 1 ≤ C ∧
+    ∀ (N : ℕ) [NeZero N], Odd N →
+      ∀ (P Y : Finset (ZMod N)), P.Nonempty → Y.Nonempty →
+        ∀ r : ℕ, 1 ≤ r →
+          rootLoss Finset.univ P Y r ≤ C / (r : ℝ) * Real.log ((N : ℝ) / P.card)
+
+/-- Endpoint in Mathlib, stated but not asserted in this finite core. -/
+def IntegerOneFifth : Prop :=
+  ∃ c : ℝ, 0 < c ∧ ∃ n₀ : ℕ, ∀ n : ℕ, n₀ ≤ n →
+    (rothNumberNat n : ℝ) ≤ (n : ℝ) *
+      Real.exp (-c * (Real.log n / Real.log (Real.log n)) ^ (1/5 : ℝ))
+
 end ConditionalRoth
+
+#print axioms ConditionalRoth.marker_second_moment
+#print axioms ConditionalRoth.posterior_small_cell_bound
+#print axioms ConditionalRoth.batch_fiber_count
+#print axioms ConditionalRoth.collisionEquiv
+#print axioms ConditionalRoth.shell_capture
+#print axioms ConditionalRoth.tail_or_return
+#print axioms ConditionalRoth.no_wrap_progression
+#print axioms ConditionalRoth.fifth_power_inversion
