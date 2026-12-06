@@ -1,6 +1,6 @@
 # Conditional 1/5 bound for 3-term progressions
 
-Status: DRAFT, UNDER CHECK. Private. Not refereed, not Lean-verified. Do not cite.
+Status: draft, conditional on Hypothesis (H). Not refereed, not yet Lean-verified. Feedback welcome.
 
 ## Claim (conditional)
 
